@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════
-// 爬山 · 完百計畫 — 單頁網頁（hash 路由）
-//   #trips  #trip/ID  #routes[/small|/mine]  #route/CODE
-//   #map/big  #map/small[/名稱]  #builder  #done  #coef  #gear
+// 山孩子 — 單頁網頁（hash 路由）
+//   #records  #record/ID  #routes[/small|/mine]  #route/CODE
+//   #map/big  #map/small[/名稱]  #builder  #done[/small|/tw3000|/jp]  #coef  #gear
 // ═══════════════════════════════════════════════
 
 // ── 儲存 ──
@@ -11,11 +11,11 @@ const LS = {
 };
 const DEFAULT_COEF = { heavy: 1, light: 1, same: true, rest: 10, fatigue: 0 };
 const st = {
-  trips: LS.get('trips', []),
   coef: LS.get('coef', DEFAULT_COEF),
   records: LS.get('records', []),
   custom: LS.get('custom', []),
   q: '', tag: null, smallTag: null, dayFilter: 'all', undone: false,
+  recQ: '', recCat: 'all',
 };
 const save = k => LS.set(k, st[k]);
 
@@ -118,12 +118,12 @@ async function copyText(t) {
 function showHelp() {
   modal(`<h3 style="font-family:var(--serif);margin-bottom:8px">怎麼用</h3>
   <p class="small muted" style="line-height:1.8">
-  ・<b>路線</b>：挑一條百岳路線或自己建，按「加入我的行程」。<br>
-  ・<b>紀錄</b>：用你的上河係數、休息比例、每日掉速，自動算出每個點的抵達時間，超過天黑會變紅。<br>
+  ・<b>紀錄</b>：新增一筆登山紀錄，上傳 GPX 會自動算日期、距離、爬升，還會偵測經過的百岳。<br>
+  ・<b>路線</b>：挑一條百岳路線或自己建，參考上河步程規劃行程。<br>
   ・<b>上河係數</b>：實際行進時間 ÷ 上河步程。1.0 = 跟上河地圖一樣快，0.8 = 快兩成。<br>
   ・<b>制霸地圖</b>：百岳、小百岳、台灣高峰、日本百名山四類清單，勾選完登的山；百岳還能用照片 GPS 自動補登。<br>
   ・<b>裝備</b>：裝備清單，點一下切換已擁有，會算總重量。<br>
-  ・<b>係數</b>：用過去的紀錄算出自己的係數，套用到新行程。<br><br>
+  ・<b>係數</b>：用過去的紀錄算出自己的上河係數，套用到行程規劃。<br><br>
   資料都存在這台裝置的瀏覽器裡。路線步程為示範資料，出發前請再查證。</p>`);
 }
 
@@ -143,229 +143,304 @@ function routeMatches(r, q) {
   return hay.includes(q);
 }
 
-// ── 行程計算 ──
-function duskFor(dateStr, dayIdx, manual) {
-  if (!dateStr) return manual;
-  const d = new Date(dateStr + 'T00:00:00'); d.setDate(d.getDate() + dayIdx);
-  const doy = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5);
-  // 台灣中部近似日落（分鐘），再加 25 分鐘民用曙暮光 = 天黑
-  return 1078 + 52 * Math.sin(2 * Math.PI * (doy - 80) / 365) + 25;
-}
-function plan(route, s) {
-  return route.days.map((day, i) => {
-    const start = s.starts?.[i] ?? 300;
-    const fat = 1 + (s.fatigue / 100) * i;
-    let t = start, walk = 0, rest = 0, sh = 0, dist = 0, up = 0, down = 0;
-    const rows = day.map((p, j) => {
-      const flags = p[5] || '';
-      if (!j) return { name: p[0], arrive: start, first: true, flags };
-      const light = flags.includes('light');
-      const coef = light && !s.same ? s.light : s.heavy;
-      const w = p[1] * coef * fat, r = w * s.rest / 60;
-      t += w + r; walk += w; rest += r; sh += p[1]; dist = addK(dist, p[2]); up = addK(up, p[3]); down = addK(down, p[4]);
-      return { name: p[0], sh: p[1], km: p[2], up: p[3], down: p[4], arrive: t, seg: w + r, flags, light };
-    });
-    const dusk = duskFor(s.date, i, s.dusk ?? 1040);
-    return { i, start, end: t, walk, rest, sh, dist, up, down, rows, dusk, from: day[0][0], to: day[day.length - 1][0] };
-  });
-}
-function dateLabel(s, i) {
-  if (!s.date) return '';
-  const d = new Date(s.date + 'T00:00:00'); d.setDate(d.getDate() + i);
-  return `${d.getMonth() + 1}/${d.getDate()}（${'日一二三四五六'[d.getDay()]}）`;
-}
-
 // ═══════════════ 畫面 ═══════════════
 const view = () => $('#view');
 let mapObj = null;
 
 function render() {
-  const h = location.hash.slice(1) || 'trips';
+  const h = location.hash.slice(1) || 'records';
   const [a, b, c] = h.split('/').map(decodeURIComponent);
-  const tab = { trips: 'trips', trip: 'trips', routes: 'routes', route: 'routes', map: 'routes', builder: 'routes', gear: 'gear', done: 'done', coef: 'coef' }[a] || 'trips';
+  const tab = { records: 'records', record: 'records', routes: 'routes', route: 'routes', map: 'routes', builder: 'routes', gear: 'gear', done: 'done', coef: 'coef' }[a] || 'records';
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === tab));
+  document.querySelectorAll('.modal').forEach(m => m.remove());
   if (mapObj) { mapObj.remove(); mapObj = null; }
   ({
-    trips: renderTrips, trip: () => renderTrip(b), routes: () => renderRoutes(b || 'big'),
+    records: renderRecords, record: () => renderRecordDetail(b), routes: () => renderRoutes(b || 'big'),
     route: () => renderRoute(b), map: () => renderMap(b, c), builder: renderBuilder,
     gear: renderGear, done: () => renderDone(b), coef: renderCoef,
-  }[a] || renderTrips)();
+  }[a] || renderRecords)();
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', render);
 
-// ── 行程列表 ──
-function renderTrips() {
-  const items = st.trips.map(t => {
-    const r = getRoute(t.code); if (!r) return '';
-    const s = routeStats(r);
-    return `<div class="card pad row">
-      <a class="grow" href="#trip/${t.id}" style="text-decoration:none">
-        <div style="font-weight:700;line-height:1.5"><span class="code">${esc(r.code)}</span> ${esc(r.name)}</div>
-        <div class="small muted" style="margin-top:4px">${t.settings.date ? '出發 ' + t.settings.date : '還沒設定出發日期'}</div>
-        <div class="small" style="margin-top:2px">${s.days} 天 · 上河 ${s.sh} 分</div>
-      </a>
-      <button class="muted" data-del="${t.id}" style="font-size:1.1rem;padding:6px">×</button>
-      <a href="#trip/${t.id}" class="chev" style="text-decoration:none">›</a>
-    </div>`;
-  }).join('');
-  view().innerHTML = `<div class="page-head"><div><div class="hicon">🗺️</div><h1 class="page">我的行程</h1>
-      <p>挑一條路線，用自己的上河係數算出每個點的抵達時間。</p></div>
-      <a class="btn dark" href="#routes">📍 從 ${ROUTES.length} 條百岳路線挑選</a></div>
-    ${items ? `<div class="list cards">${items}</div>` : '<div class="card empty">還沒有行程，先去挑一條路線吧。</div>'}`;
-  view().querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
-    if (!confirm('刪除這個行程？')) return;
-    st.trips = st.trips.filter(t => t.id != b.dataset.del); save('trips'); render();
-  });
-}
-
-function addTrip(code) {
-  const t = { id: Date.now(), code, settings: { ...st.coef, date: '', dusk: 1040, starts: [] } };
-  st.trips.unshift(t); save('trips');
-  location.hash = '#trip/' + t.id;
-}
-
-// ── 行程規劃 ──
-function renderTrip(id) {
-  const trip = st.trips.find(t => t.id == id);
-  const r = trip && getRoute(trip.code);
-  if (!r) { view().innerHTML = '<div class="empty">找不到這個行程。<br><a href="#trips">回我的行程</a></div>'; return; }
-  const s = trip.settings;
-  const persist = () => { save('trips'); drawPlan(); };
-  const slider = (key, label, min, max, step, chips) => `
-    <div class="ctl"><label>${label}</label>
-      <div class="r"><input type="range" min="${min}" max="${max}" step="${step}" value="${s[key]}" data-k="${key}"><span class="v" id="v-${key}">${fmtVal(key, s[key])}</span></div>
-      ${chips ? `<div class="chips">${chips.map(c => `<button data-chip="${key}" data-v="${c}">${c.toFixed(1)}</button>`).join('')}</div>` : ''}
-    </div>`;
-  view().innerHTML = `
-    <a class="crumb" href="#trips">‹ 我的行程</a>
-    <div class="page-head"><div>
-      <div class="trip-title"><span class="code lg">${esc(r.code)}</span> ${esc(r.name)}</div>
-      <div class="small muted">${esc(r.desc)}，${r.days.length} 天 ${Math.max(0, r.days.length - 1)} 夜</div>
-      <div class="xs muted" style="margin-top:4px">步程來源：${esc(r.src || '自建')}</div>
-      ${r.note ? `<div class="warn" style="margin-bottom:0">⚠ ${esc(r.note)}</div>` : ''}</div>
-      <div class="row">
-        <button class="btn" id="b-share">🔗 分享行程</button>
-        <button class="btn" id="b-text">📄 文字行程</button>
-      </div>
-    </div>
-    <div class="layout"><aside class="side">
-    <div class="card" style="padding:0 16px;margin-bottom:12px">
-      ${slider('heavy', '重裝上河係數', 0.5, 1.6, 0.01, [0.7, 0.8, 0.9, 1.0])}
-      <div class="ctl" id="light-wrap"><label>輕裝上河係數（單攻來回段）</label>
-        <div class="r"><input type="range" min="0.5" max="1.6" step="0.01" value="${s.light}" data-k="light" ${s.same ? 'disabled' : ''}><span class="v" id="v-light">${fmtVal('light', s.same ? s.heavy : s.light)}</span></div>
-        <label class="check"><input type="checkbox" id="same" ${s.same ? 'checked' : ''}> 跟重裝相同</label>
-      </div>
-      ${slider('rest', '休息（每走 1 小時休幾分鐘）', 0, 30, 1)}
-      ${slider('fatigue', '每天掉速（%，第 2 天起累加）', 0, 20, 1)}
-      <div class="ctl"><label>第一天日期</label><input type="date" id="date" value="${s.date || ''}">
-        <span class="xs muted">填日期會自動算每天的天黑時間</span></div>
-      <div class="ctl" id="dusk-wrap" ${s.date ? 'style="display:none"' : ''}><label>天黑時間</label><input type="time" id="dusk" value="${hhmm(s.dusk ?? 1040)}"></div>
-    </div>
-    </aside><section>
-    <div id="plan"></div>
-    <p class="foot-note">步程以上河文化 2004 步程示意圖為主（標準體力、重裝），少數路線改用網路紀錄，來源標在標題下方。實際時間會受天候、路況、隊伍體能影響，請保守規劃並留意天黑。</p></section></div>`;
-
-  function fmtVal(k, v) { return k === 'rest' || k === 'fatigue' ? String(v) : Number(v).toFixed(2); }
-  view().querySelectorAll('input[type=range]').forEach(inp => inp.oninput = () => {
-    const k = inp.dataset.k; s[k] = +inp.value; $('#v-' + k).textContent = fmtVal(k, s[k]);
-    if (k === 'heavy' && s.same) $('#v-light').textContent = fmtVal('light', s.heavy);
-    persist();
-  });
-  view().querySelectorAll('[data-chip]').forEach(b => b.onclick = () => {
-    s[b.dataset.chip] = +b.dataset.v;
-    const inp = view().querySelector(`input[data-k=${b.dataset.chip}]`); inp.value = s[b.dataset.chip]; inp.oninput();
-  });
-  $('#same').onchange = e => { s.same = e.target.checked; view().querySelector('input[data-k=light]').disabled = s.same; $('#v-light').textContent = fmtVal('light', s.same ? s.heavy : s.light); persist(); };
-  $('#date').onchange = e => { s.date = e.target.value; $('#dusk-wrap').style.display = s.date ? 'none' : ''; persist(); };
-  $('#dusk').onchange = e => { const [h, m] = e.target.value.split(':').map(Number); s.dusk = h * 60 + m; persist(); };
-  $('#b-text').onclick = () => {
-    const txt = tripText(r, s);
-    const m = modal(`<b>文字行程</b><pre>${esc(txt)}</pre><button class="btn dark block" id="cp">複製</button>`);
-    m.querySelector('#cp').onclick = () => copyText(txt);
-  };
-  $('#b-share').onclick = async () => {
-    const txt = tripText(r, s);
-    if (navigator.share) { try { await navigator.share({ title: r.name, text: txt }); return; } catch {} }
-    copyText(txt);
-  };
-
-  function drawPlan() {
-    const P = plan(r, s);
-    const H0 = 4 * 60, H1 = 19 * 60, span = H1 - H0;
-    const pct = m => Math.max(0, Math.min(100, (m - H0) / span * 100));
-    const minDusk = Math.min(...P.map(d => d.dusk));
-    const gantt = `<div class="card gantt" style="margin-bottom:14px">
-      <div style="position:relative">
-        ${P.map(d => `<div class="g-row"><div class="d"><i style="background:${DAY_COLORS[d.i % 8]}"></i>D${d.i + 1}</div>
-          <div class="g-track"><div class="g-bar ${d.end > d.dusk ? 'over' : ''}" style="left:${pct(d.start)}%;width:${pct(d.end) - pct(d.start)}%;background:${DAY_COLORS[d.i % 8]}">
-            <span>${hhmm(d.end)} 到${esc(d.to)}</span></div></div></div>`).join('')}
-        <div class="g-dusk" style="left:calc(40px + (100% - 40px) * ${pct(minDusk) / 100})"><b>天黑 ${hhmm(minDusk)}</b></div>
-      </div>
-      <div class="g-axis"><div></div><div>${[4, 6, 8, 10, 12, 14, 16, 18].map(h => `<span>${pad(h)}</span>`).join('')}</div></div>
-    </div>`;
-    const days = P.map(d => {
-      const c = DAY_COLORS[d.i % 8];
-      const opts = [180, 210, 240, 270, 300, 330, 360, 390, 420, 480].map(m => `<option value="${m}" ${m === d.start ? 'selected' : ''}>${m < 300 ? '凌晨' : '清晨'}${Math.floor(m / 60)}:${pad(m % 60)}</option>`).join('');
-      return `<div class="card day" style="--c:${c};margin-bottom:14px">
-        <div class="day-h">
-          <div class="row" style="align-items:flex-start">
-            <div class="tt grow"><em>D${d.i + 1}</em>${esc(d.from)} → ${esc(d.to)}
-              ${dateLabel(s, d.i) ? `<div class="xs muted">${dateLabel(s, d.i)}</div>` : ''}</div>
-            <div style="text-align:right"><div class="xs muted">出發</div><select class="start-sel" data-day="${d.i}">${opts}</select></div>
-          </div>
-          <div class="stats">
-            <div><small>上河</small><b>${d.sh} 分</b></div>
-            <div><small>行進</small><b style="color:#4a6fa5">${dur(d.walk)}</b></div>
-            <div><small>含休息</small><b>${dur(d.walk + d.rest)}</b></div>
-            <div><small>距離／爬升</small><b style="font-size:.85rem">${kmup(d.dist, d.up, d.down) || '—'}</b></div>
-            <div class="${d.end > d.dusk ? 'over' : ''}"><small>抵達</small><b>${hhmm(d.end)}</b></div>
-            <div><small>天黑</small><b>${hhmm(d.dusk)}</b></div>
-          </div>
-        </div>
-        <table class="wp"><tr><th>地點</th><th style="text-align:center">上河（分）</th><th style="text-align:right">抵達</th><th style="text-align:right">過夜</th></tr>
-          ${d.rows.map((w, j) => w.first
-            ? `<tr><td colspan="2" class="muted">${esc(w.name)} 出發</td><td class="time">${hhmm(w.arrive)}</td><td></td></tr>`
-            : `<tr class="${w.arrive > d.dusk ? 'late' : ''}"><td><div class="nm">${esc(w.name)}</div><div class="meta">${kmup(w.km, w.up, w.down)}</div></td>
-              <td class="num">${w.sh}</td>
-              <td class="time">${hhmm(w.arrive)}<small>行進 ${dur(w.seg)}</small></td>
-              <td style="text-align:right">${w.flags.includes('camp') ? '<span class="tag camp">過夜</span>' : w.light ? '<span class="tag light">輕裝</span>' : ''}</td></tr>`).join('')}
-        </table>
-      </div>`;
-    }).join('');
-    const overview = `<div class="card sec" style="--accent:#d4cba8;margin-bottom:14px">
-      <div class="sec-title">行程</div>
-      <p class="hint">點任一天可跳到當日詳細資料（分段時間、抵達、過夜）。</p>
-      <div class="days">${P.map(d => {
-        const camp = d.rows.filter(w => w.flags.includes('camp')).pop();
-        return `<a class="ovday" href="#" data-goto="${d.i}">
-          <div class="tag"><div class="dnum"><i style="background:${DAY_COLORS[d.i % 8]}"></i>D${d.i + 1}</div>
-            <div class="date">${dateLabel(s, d.i) || hhmm(d.start) + ' 出發'}</div></div>
-          <div><div class="routeline">${d.rows.map(w => esc(w.name)).filter((n, k, a) => n !== a[k - 1]).join(' → ')}</div>
-            <div class="meta">${camp ? `<span class="stay">宿：${esc(camp.name)}</span>　` : ''}上河 ${d.sh} 分 · 抵達 <b class="${d.end > d.dusk ? 'warn' : ''}">${hhmm(d.end)}</b></div></div></a>`;
-      }).join('')}</div></div>`;
-    $('#plan').innerHTML = overview + gantt + days;
-    $('#plan').querySelectorAll('.card.day').forEach((el, k) => el.id = 'day-' + k);
-    $('#plan').querySelectorAll('[data-goto]').forEach(a => a.onclick = e => {
-      e.preventDefault(); document.getElementById('day-' + a.dataset.goto).scrollIntoView({ behavior: 'smooth', block: 'start' });
+// ── 紀錄（上傳 GPX 自動算距離／爬升／經過的山頭，沿用舊版「紀錄列表」設計）──
+const REC_CATS = ['百岳', '中級山', '郊山', '其他'];
+function analyzeGpxText(text, fileName) {
+  const xml = new DOMParser().parseFromString(text, 'text/xml');
+  if (xml.querySelector('parsererror')) throw new Error('檔案格式不是有效的 XML');
+  const segs = [...xml.querySelectorAll('trkseg')];
+  const segments = segs.length ? segs.map(s => [...s.querySelectorAll('trkpt')]) : [[...xml.querySelectorAll('trkpt, rtept')]];
+  let dist = 0, gain = 0, loss = 0, maxAlt = -Infinity;
+  const points = [];
+  segments.forEach(pts => {
+    let prev = null, refEle = null;
+    pts.forEach(pt => {
+      const lat = parseFloat(pt.getAttribute('lat')), lon = parseFloat(pt.getAttribute('lon'));
+      if (!isFinite(lat) || !isFinite(lon)) return;
+      const eleEl = pt.querySelector('ele'), ele = eleEl ? parseFloat(eleEl.textContent) : null;
+      const timeEl = pt.querySelector('time'), time = timeEl ? new Date(timeEl.textContent) : null;
+      const p = { lat, lon, ele, time: (time && !isNaN(time)) ? time : null };
+      if (prev) dist += haversineM(prev.lat, prev.lon, lat, lon);
+      if (ele !== null && isFinite(ele)) {
+        if (ele > maxAlt) maxAlt = ele;
+        if (refEle === null) refEle = ele;
+        const diff = ele - refEle;
+        if (diff > 3) { gain += diff; refEle = ele; } else if (diff < -3) { loss += -diff; refEle = ele; }
+      }
+      prev = p; points.push(p);
     });
-    $('#plan').querySelectorAll('.start-sel').forEach(sel => sel.onchange = () => {
-      s.starts = s.starts || []; s.starts[+sel.dataset.day] = +sel.value; persist();
-    });
+  });
+  if (!points.length) throw new Error('GPX 檔案中找不到軌跡點');
+  const times = points.map(p => p.time).filter(Boolean);
+  const t0 = times[0] || null, t1 = times[times.length - 1] || null;
+  let durationH = null, startDate = '', dayCount = 0;
+  if (t0) {
+    startDate = t0.toISOString().slice(0, 10);
+    if (t1) {
+      durationH = (t1 - t0) / 3600000;
+      const d0 = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate());
+      const d1 = new Date(t1.getFullYear(), t1.getMonth(), t1.getDate());
+      dayCount = Math.round((d1 - d0) / 86400000) + 1;
+    }
   }
-  drawPlan();
+  const trkNameEl = xml.querySelector('trk > name');
+  return {
+    points,
+    wptNames: [...xml.querySelectorAll('wpt > name')].map(n => n.textContent.trim()).filter(Boolean),
+    stats: {
+      distKm: +(dist / 1000).toFixed(2), gainM: Math.round(gain), lossM: Math.round(loss),
+      maxAlt: isFinite(maxAlt) ? Math.round(maxAlt) : null, durationH, startDate, dayCount,
+      trkName: trkNameEl ? trkNameEl.textContent.trim() : '', fileName,
+    },
+  };
+}
+function fmtDur(hours) {
+  const h = Math.floor(hours), m = Math.round((hours - h) * 60);
+  return h >= 24 ? `${Math.floor(h / 24)}天${h % 24}小時` : (h ? `${h}小時${m}分` : `${m}分`);
+}
+function compressImage(file, maxDim = 1400, quality = 0.72) {
+  return new Promise(resolve => {
+    const reader = new FileReader();
+    reader.onload = e => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const cv = document.createElement('canvas');
+        cv.width = Math.round(img.width * scale); cv.height = Math.round(img.height * scale);
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        resolve(cv.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = () => resolve(null);
+      img.src = e.target.result;
+    };
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
+}
+const saveRecords = list => { try { localStorage.setItem('hikeRecords', JSON.stringify(list)); return true; } catch { return false; } };
+
+function renderRecords() {
+  view().innerHTML = `<div class="page-head"><div><div class="hicon">📋</div><h1 class="page">紀錄</h1>
+      <p>上傳 GPX，自動算距離、爬升、經過的山頭。</p></div>
+      <button class="btn dark" id="add-rec">＋ 新增紀錄</button></div>
+    <div class="toolbar"><div class="search">🔍<input id="rq" placeholder="搜尋山名、地點…" value="${esc(st.recQ)}"></div>
+    <div class="filters">${['all', ...REC_CATS].map(c => `<button class="${st.recCat === c ? 'on' : ''}" data-cat="${c}">${c === 'all' ? '全部' : c}</button>`).join('')}</div></div>
+    <div id="rec-body"></div>`;
+  $('#rq').oninput = e => { st.recQ = e.target.value; drawRecList(); };
+  view().querySelectorAll('[data-cat]').forEach(b => b.onclick = () => {
+    st.recCat = b.dataset.cat;
+    view().querySelectorAll('[data-cat]').forEach(x => x.classList.toggle('on', x === b));
+    drawRecList();
+  });
+  $('#add-rec').onclick = openAddRecord;
+  drawRecList();
+}
+// 還沒有任何紀錄時顯示的範例卡片（純示意，不可點、不存進 localStorage；一旦有真實紀錄就自動消失）
+const REC_EXAMPLES = [
+  { emoji: '🏔', name: '玉山主峰單攻', meta: '2026-03-14 · 當日來回 · 百岳 · 🏔 玉山' },
+  { emoji: '🌄', name: '嘉明湖三天兩夜', meta: '2026-05-02 · 3天2夜 · 百岳 · 🏔 三叉山、向陽山' },
+  { emoji: '🌲', name: '合歡群峰一日', meta: '2026-07-20 · 當日來回 · 百岳 · 🏔 合歡山、石門山' },
+];
+function drawRecList() {
+  const all = hikeRecords();
+  const q = st.recQ.toLowerCase();
+  const list = all.filter(r => (st.recCat === 'all' || r.category === st.recCat)
+    && (!q || (r.name + (r.location || '') + (r.peaks || []).join('')).toLowerCase().includes(q)));
+  if (!all.length) {
+    $('#rec-body').innerHTML = `<p class="xs muted" style="margin-bottom:8px">還沒有紀錄，點右上角「＋ 新增紀錄」開始吧！以下是範例：</p>
+      <div class="list" style="opacity:.55">${REC_EXAMPLES.map(r => `<div class="item" style="cursor:default">
+        <div class="rec-thumb">${r.emoji}</div>
+        <div class="grow"><div class="t">${esc(r.name)}<span class="xs" style="margin-left:6px;font-weight:400;color:var(--ink-3)">範例</span></div>
+          <div class="s">${esc(r.meta)}</div></div></div>`).join('')}</div>`;
+    return;
+  }
+  $('#rec-body').innerHTML = list.length ? `<div class="list">${list.map(r => `<a class="item" href="#record/${r.id}">
+        <div class="rec-thumb">${r.photos && r.photos.length ? `<img src="${r.photos[0]}">` : (r.emoji || '🏔')}</div>
+        <div class="grow"><div class="t">${esc(r.name)}</div>
+          <div class="s">${[r.date, r.days, r.category].filter(Boolean).join(' · ')}${r.peaks && r.peaks.length ? ' · 🏔 ' + r.peaks.join('、') : ''}</div></div>
+        <span class="chev">›</span></a>`).join('')}</div>`
+    : `<div class="card empty">沒有符合的紀錄</div>`;
 }
 
-function tripText(r, s) {
-  const P = plan(r, s);
-  let t = `【${r.code} ${r.name}】${r.days.length} 天\n係數 重裝 ${s.heavy.toFixed(2)}${s.same ? '' : ' / 輕裝 ' + s.light.toFixed(2)}，休息 ${s.rest} 分/時\n`;
-  if (s.date) t += `出發日 ${s.date}\n`;
-  P.forEach(d => {
-    t += `\nD${d.i + 1} ${dateLabel(s, d.i)} ${d.from} → ${d.to}（上河 ${d.sh} 分${kmup(d.dist, d.up) ? '，' + kmup(d.dist, d.up) : ''}）\n`;
-    d.rows.forEach(w => { t += `  ${hhmm(w.arrive)}  ${w.name}${w.first ? ' 出發' : ''}${w.flags.includes('camp') ? '（過夜）' : ''}\n`; });
-    t += `  天黑 ${hhmm(d.dusk)}${d.end > d.dusk ? '  ⚠ 抵達晚於天黑' : ''}\n`;
-  });
-  return t;
+function openAddRecord() {
+  let gpx = null, photos = [], selectedPeaks = new Set(), detected = [];
+  const m = modal(`<b>＋ 新增登山紀錄</b>
+    <div class="field" style="margin-top:12px"><label>📂 上傳 GPX（自動算日期／距離／爬升／經過的山頭）</label>
+      <input type="file" id="r-gpx" accept=".gpx"></div>
+    <div id="r-gpx-sum" class="stats" style="display:none;grid-template-columns:repeat(3,1fr);margin:10px 0"></div>
+    <div id="r-peaks" style="display:none">
+      <div class="row" style="justify-content:space-between;align-items:center;margin-top:8px">
+        <span class="xs muted">偵測到的山頭，點一下加入／排除</span>
+        <select id="r-th" class="start-sel"><option value="200">200m</option><option value="400" selected>400m</option><option value="800">800m</option></select>
+      </div>
+      <div class="chips" id="r-chips" style="flex-wrap:wrap;margin-top:8px"></div>
+    </div>
+    <div class="field" style="margin-top:12px"><label>紀錄名稱（沒上傳 GPX 時手動填）</label><input id="r-name" placeholder="例：玉山主峰單攻"></div>
+    <div class="field"><label>日期</label><input type="date" id="r-date"></div>
+    <div class="field"><label>分類</label><select id="r-cat">${REC_CATS.map(c => `<option>${c}</option>`).join('')}</select></div>
+    <div class="field"><label>天數</label><input id="r-days" placeholder="當日來回 / 2天1夜"></div>
+    <div class="field"><label>🎒 背包負重 (kg)</label><input type="number" id="r-weight" min="0" step="0.5"></div>
+    <div class="field"><label>📷 照片</label><input type="file" id="r-photos" accept="image/*" multiple>
+      <div id="r-photo-row" class="row" style="flex-wrap:wrap;gap:6px;margin-top:8px"></div></div>
+    <div class="field"><label>備註 / 心得</label><textarea id="r-note" rows="3" style="width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:4px;background:var(--bg);font:inherit"></textarea></div>
+    <button class="btn dark block" id="r-save">儲存紀錄</button>`);
+
+  const drawChips = () => {
+    m.querySelector('#r-chips').innerHTML = detected.length
+      ? detected.map(p => `<button type="button" class="tag ${selectedPeaks.has(p.name) ? 'camp' : ''}" data-n="${esc(p.name)}">${esc(p.name)}<small>${p.alt}m</small></button>`).join('')
+      : '<span class="xs muted">沒有偵測到百岳，紀錄會用軌跡名稱命名</span>';
+    m.querySelector('#r-chips').querySelectorAll('[data-n]').forEach(b => b.onclick = () => {
+      const n = b.dataset.n;
+      selectedPeaks.has(n) ? selectedPeaks.delete(n) : selectedPeaks.add(n);
+      drawChips();
+      m.querySelector('#r-name').value = [...selectedPeaks].join('、') || gpx?.trkName || m.querySelector('#r-name').value;
+    });
+  };
+  m.querySelector('#r-gpx').onchange = e => {
+    const f = e.target.files[0]; if (!f) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+      try {
+        const res = analyzeGpxText(ev.target.result, f.name);
+        gpx = { ...res.stats, points: res.points };
+        detected = detectPeaksNearTrack(res.points, +m.querySelector('#r-th').value);
+        res.wptNames.forEach(n => PEAKS.forEach(p => {
+          if (n.includes(p.name) && !detected.some(d => d.name === p.name)) detected.push({ rank: p.rank, name: p.name, alt: p.alt, distM: null });
+        }));
+        selectedPeaks = new Set(detected.map(d => d.name));
+        m.querySelector('#r-gpx-sum').style.display = 'grid';
+        m.querySelector('#r-gpx-sum').innerHTML = `<div><small>距離</small><b>${gpx.distKm} km</b></div><div><small>爬升</small><b>↑${gpx.gainM}m</b></div><div><small>最高點</small><b>${gpx.maxAlt ?? '—'}m</b></div>`;
+        m.querySelector('#r-peaks').style.display = 'block';
+        drawChips();
+        if (gpx.startDate) m.querySelector('#r-date').value = gpx.startDate;
+        m.querySelector('#r-days').value = gpx.dayCount > 1 ? `${gpx.dayCount}天${gpx.dayCount - 1}夜` : '當日來回';
+        const names = [...selectedPeaks];
+        m.querySelector('#r-name').value = names.join('、') || gpx.trkName || f.name.replace(/\.gpx$/i, '');
+        m.querySelector('#r-cat').value = names.length ? '百岳' : (gpx.maxAlt >= 1000 ? '中級山' : '郊山');
+      } catch (err) { toast('GPX 解析失敗：' + err.message); }
+    };
+    reader.readAsText(f);
+  };
+  m.querySelector('#r-th').onchange = () => {
+    if (!gpx) return;
+    detected = detectPeaksNearTrack(gpx.points, +m.querySelector('#r-th').value);
+    selectedPeaks = new Set(detected.map(d => d.name));
+    drawChips();
+  };
+  m.querySelector('#r-photos').onchange = async e => {
+    const files = [...e.target.files].slice(0, 9);
+    m.querySelector('#r-photo-row').innerHTML = '<span class="xs muted">處理中…</span>';
+    photos = (await Promise.all(files.map(f => compressImage(f)))).filter(Boolean);
+    m.querySelector('#r-photo-row').innerHTML = photos.map(u => `<img src="${u}" style="width:52px;height:52px;object-fit:cover;border-radius:6px">`).join('');
+  };
+  m.querySelector('#r-save').onclick = () => {
+    const name = m.querySelector('#r-name').value.trim();
+    const date = m.querySelector('#r-date').value;
+    if (!name || !date) { toast('請填紀錄名稱和日期'); return; }
+    const emojis = ['🏔', '🌲', '🌿', '🌄', '❄️', '🗻', '⛰️', '🌅'];
+    const record = {
+      id: Date.now(), name, date, category: m.querySelector('#r-cat').value,
+      days: m.querySelector('#r-days').value.trim(), peaks: [...selectedPeaks],
+      distance: gpx?.distKm, gain: gpx?.gainM, loss: gpx?.lossM, maxAlt: gpx?.maxAlt,
+      duration: gpx?.durationH != null ? fmtDur(gpx.durationH) : undefined, gpxFile: gpx?.fileName,
+      weight: m.querySelector('#r-weight').value, note: m.querySelector('#r-note').value.trim(),
+      photos, emoji: emojis[Math.floor(Math.random() * emojis.length)],
+    };
+    if (!saveRecords([record, ...hikeRecords()])) { toast('儲存失敗，瀏覽器空間可能已滿'); return; }
+    m.remove(); renderRecords();
+  };
+}
+
+function renderRecordDetail(id) {
+  const all = hikeRecords(), r = all.find(x => x.id == id);
+  if (!r) { view().innerHTML = '<div class="empty">找不到這筆紀錄。<br><a href="#records">回紀錄列表</a></div>'; return; }
+  const cell = (k, v) => (v || v === 0) ? `<div><small>${k}</small><b>${v}</b></div>` : '';
+  const stats = [
+    cell('距離', r.distance ? Number(r.distance).toFixed(2) + ' km' : ''),
+    cell('總爬升', r.gain ? '↑' + Number(r.gain).toLocaleString() + ' m' : ''),
+    cell('總下降', r.loss ? '↓' + Number(r.loss).toLocaleString() + ' m' : ''),
+    cell('最高點', r.maxAlt ? Number(r.maxAlt).toLocaleString() + ' m' : ''),
+    cell('耗時', r.duration),
+    cell('背包負重', r.weight ? r.weight + ' kg' : ''),
+  ].filter(Boolean);
+  view().innerHTML = `<a class="crumb" href="#records">‹ 紀錄</a>
+    <div class="page-head"><div><div class="hicon">${r.emoji || '🏔'}</div><h1 class="page">${esc(r.name)}</h1>
+      <p>${esc([r.date, r.days, r.category].filter(Boolean).join(' · '))}</p></div>
+      <div class="row"><button class="btn" id="rd-edit">✏️ 編輯</button><button class="btn" id="rd-del" style="color:var(--red)">刪除</button></div></div>
+    ${stats.length ? `<div class="card pad"><div class="stats" style="grid-template-columns:repeat(3,1fr)">${stats.join('')}</div></div>` : ''}
+    ${r.peaks && r.peaks.length ? `<h2 class="h-serif">走過的山頭（${r.peaks.length}）</h2>
+      <div class="row" style="flex-wrap:wrap">${r.peaks.map(p => { const rk = peakRankOf(p); return `<span class="tag camp">${rk ? 'No.' + rk + ' ' : ''}${esc(p)}</span>`; }).join('')}</div>` : ''}
+    ${r.note ? `<h2 class="h-serif">備註</h2><p class="small">${esc(r.note).replace(/\n/g, '<br>')}</p>` : ''}
+    ${r.photos && r.photos.length ? `<h2 class="h-serif">照片</h2><div class="row" style="flex-wrap:wrap">${r.photos.map(p => `<img src="${p}" style="width:84px;height:84px;object-fit:cover;border-radius:8px">`).join('')}</div>` : ''}`;
+  $('#rd-del').onclick = () => {
+    if (!confirm('確定刪除這筆紀錄？')) return;
+    saveRecords(all.filter(x => x.id !== r.id));
+    location.hash = '#records';
+  };
+  $('#rd-edit').onclick = () => openEditRecord(r);
+}
+
+function openEditRecord(r) {
+  const all = hikeRecords();
+  let photos = [...(r.photos || [])], peaks = new Set(r.peaks || []);
+  const m = modal(`<b>✏️ 編輯紀錄</b>
+    <div class="field" style="margin-top:12px"><label>紀錄名稱</label><input id="e-name" value="${esc(r.name)}"></div>
+    <div class="field"><label>日期</label><input type="date" id="e-date" value="${r.date || ''}"></div>
+    <div class="field"><label>分類</label><select id="e-cat">${REC_CATS.map(c => `<option ${r.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+    <div class="field"><label>天數</label><input id="e-days" value="${esc(r.days || '')}"></div>
+    <div class="field"><label>距離 (km)</label><input type="number" id="e-dist" step="0.01" value="${r.distance ?? ''}"></div>
+    <div class="field"><label>總爬升 (m)</label><input type="number" id="e-gain" value="${r.gain ?? ''}"></div>
+    <div class="field"><label>🎒 背包負重 (kg)</label><input type="number" id="e-weight" step="0.5" value="${r.weight ?? ''}"></div>
+    <div class="field"><label>走過的山頭</label><div class="chips" id="e-chips" style="flex-wrap:wrap"></div></div>
+    <div class="field"><label>📷 照片</label><div id="e-photo-row" class="row" style="flex-wrap:wrap;gap:6px"></div>
+      <input type="file" id="e-add-photo" accept="image/*" multiple style="margin-top:8px"></div>
+    <div class="field"><label>備註 / 心得</label><textarea id="e-note" rows="3" style="width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:4px;background:var(--bg);font:inherit">${esc(r.note || '')}</textarea></div>
+    <button class="btn dark block" id="e-save">儲存變更</button>`);
+  const drawChips = () => {
+    m.querySelector('#e-chips').innerHTML = [...peaks].map(n => `<button type="button" class="tag camp" data-n="${esc(n)}">${esc(n)} ✕</button>`).join('') || '<span class="xs muted">無</span>';
+    m.querySelector('#e-chips').querySelectorAll('[data-n]').forEach(b => b.onclick = () => { peaks.delete(b.dataset.n); drawChips(); });
+  };
+  const drawPhotos = () => {
+    m.querySelector('#e-photo-row').innerHTML = photos.map((p, i) => `<span style="position:relative;display:inline-block"><img src="${p}" style="width:52px;height:52px;object-fit:cover;border-radius:6px">
+      <button type="button" data-i="${i}" style="position:absolute;top:-6px;right:-6px;background:var(--dark);color:#fff;border-radius:50%;width:18px;height:18px;font-size:.65rem;line-height:1">✕</button></span>`).join('');
+    m.querySelector('#e-photo-row').querySelectorAll('[data-i]').forEach(b => b.onclick = () => { photos.splice(+b.dataset.i, 1); drawPhotos(); });
+  };
+  drawChips(); drawPhotos();
+  m.querySelector('#e-add-photo').onchange = async e => {
+    const added = (await Promise.all([...e.target.files].slice(0, 9 - photos.length).map(f => compressImage(f)))).filter(Boolean);
+    photos = [...photos, ...added].slice(0, 9); drawPhotos();
+  };
+  m.querySelector('#e-save').onclick = () => {
+    const name = m.querySelector('#e-name').value.trim(), date = m.querySelector('#e-date').value;
+    if (!name || !date) { toast('紀錄名稱和日期不能空白'); return; }
+    const updated = {
+      ...r, name, date, category: m.querySelector('#e-cat').value, days: m.querySelector('#e-days').value.trim(),
+      distance: m.querySelector('#e-dist').value, gain: m.querySelector('#e-gain').value, weight: m.querySelector('#e-weight').value,
+      note: m.querySelector('#e-note').value.trim(), peaks: [...peaks], photos,
+    };
+    if (!saveRecords(all.map(x => x.id === r.id ? updated : x))) { toast('儲存失敗，瀏覽器空間可能已滿'); return; }
+    m.remove(); renderRecordDetail(r.id);
+  };
 }
 
 // ── 路線 ──
@@ -483,8 +558,7 @@ function renderRoute(code) {
       </div>
       ${r.peaks.length ? `<div class="row" style="flex-wrap:wrap;margin-top:12px">${r.peaks.map(n => { const p = peakByName(n); return `<span class="tag ${st.done.includes(n) ? 'camp' : ''}">${p ? 'No.' + p.rank + ' ' : ''}${esc(n)}</span>`; }).join('')}</div>` : ''}
     </div>
-    <button class="btn dark block" id="add">＋ 加入我的行程</button>
-    ${custom ? '<button class="btn block" id="del" style="margin-top:10px;color:var(--red)">刪除這條自建路線</button>' : ''}
+    ${custom ? '<button class="btn block" id="del" style="color:var(--red)">刪除這條自建路線</button>' : ''}
     </aside><section class="days-grid">
     ${r.days.map((d, i) => `<div class="card day" style="--c:${DAY_COLORS[i % 8]}">
       <div class="day-h"><div class="tt"><em>D${i + 1}</em>${esc(d[0][0])} → ${esc(d[d.length - 1][0])}</div></div>
@@ -492,11 +566,10 @@ function renderRoute(code) {
       ${d.slice(1).map(p => `<tr><td class="nm">${esc(p[0])}</td><td class="num">${p[1]}</td><td class="time xs">${kmup(p[2], p[3], p[4]) || '—'}</td>
         <td style="text-align:right">${(p[5] || '').includes('camp') ? '<span class="tag camp">過夜</span>' : (p[5] || '').includes('light') ? '<span class="tag light">輕裝</span>' : ''}</td></tr>`).join('')}
       </table></div>`).join('')}</section></div>`;
-  $('#add').onclick = () => addTrip(r.code);
   if (custom) $('#del').onclick = () => {
-    if (!confirm('刪除這條路線？使用它的行程也會一起刪除。')) return;
-    st.custom = st.custom.filter(x => x !== r); st.trips = st.trips.filter(t => t.code !== r.code);
-    save('custom'); save('trips'); location.hash = '#routes/mine';
+    if (!confirm('刪除這條路線？')) return;
+    st.custom = st.custom.filter(x => x !== r);
+    save('custom'); location.hash = '#routes/mine';
   };
 }
 
@@ -703,10 +776,10 @@ function renderMap(kind, focus) {
 // ── 制霸地圖：百岳／小百岳／台灣高峰／日本百名山 四類完登清單 ──
 const toggleSet = key => n => { st[key] = st[key].includes(n) ? st[key].filter(x => x !== n) : [...st[key], n]; };
 const CONQUEST = {
-  big:    { label: '百岳',   title: '百岳',         data: () => PEAKS,      done: () => st.done,     num: p => p.rank, toggle: n => toggleDone(n), cam: true,  poster: true },
-  small:  { label: '小百岳', title: '小百岳',       data: () => SMALL_PEAKS,done: () => st.doneSmall,num: p => p.n || '', toggle: toggleSet('doneSmall'), cam: false, poster: false },
-  tw3000: { label: '高峰',   title: '台灣高峰',     data: () => TW3000,     done: () => st.done3000, num: p => p.rank, toggle: toggleSet('done3000'), cam: false, poster: false },
-  jp:     { label: '百名山', title: '日本百名山',   data: () => JP100,      done: () => st.doneJP,   num: p => p.rank, toggle: toggleSet('doneJP'), cam: false, poster: false },
+  big:    { label: '百岳',   title: '百岳',         data: () => PEAKS,      done: () => st.done,     num: p => p.rank, toggle: n => toggleDone(n), cam: true,  poster: true, map: 'big' },
+  small:  { label: '小百岳', title: '小百岳',       data: () => SMALL_PEAKS,done: () => st.doneSmall,num: p => p.n || '', toggle: toggleSet('doneSmall'), cam: false, poster: false, map: 'small' },
+  tw3000: { label: '高峰',   title: '台灣高峰',     data: () => TW3000,     done: () => st.done3000, num: p => p.rank, toggle: toggleSet('done3000'), cam: false, poster: false, map: null },
+  jp:     { label: '百名山', title: '日本百名山',   data: () => JP100,      done: () => st.doneJP,   num: p => p.rank, toggle: toggleSet('doneJP'), cam: false, poster: false, map: null },
 };
 function renderDone(seg) {
   seg = CONQUEST[seg] ? seg : 'big';
@@ -723,13 +796,15 @@ function renderDone(seg) {
       <button class="btn dark block" id="poster-dl" style="margin-top:12px">⬇ 下載完百海報</button>` : ''}
     </div></aside>
     <section>
-      ${cfg.cam ? `<div class="tools">
-        <label class="action-card dashed" style="cursor:pointer"><b>📷 登頂相機</b>
+      ${cfg.cam || cfg.map ? `<div class="tools">
+        ${cfg.map ? `<a class="action-card dashed" href="#map/${cfg.map}"><b>🗺️ ${esc(cfg.title)}總覽地圖</b>
+          <p>在地圖上看哪些山登過、哪些還沒，點山頭可以補登。</p></a>` : ''}
+        ${cfg.cam ? `<label class="action-card dashed" style="cursor:pointer"><b>📷 登頂相機</b>
           <p>依照片或 GPS 找出最近的百岳，印上「▲ 山名・海拔・編號」戳記並記錄完登。</p>
           <input type="file" accept="image/*" capture="environment" id="cam" hidden></label>
         <label class="action-card dashed" style="cursor:pointer"><b>🖼️ 匯入以前爬過的照片</b>
           <p>選取有 GPS 的照片，找出在哪些百岳拍過，一次補上完登。</p>
-          <input type="file" accept="image/jpeg" multiple id="old-photos" hidden></label>
+          <input type="file" accept="image/jpeg" multiple id="old-photos" hidden></label>` : ''}
       </div>` : ''}
       <h2 class="h-serif" style="margin-top:0">${esc(cfg.title)}集章 <span class="xs muted" style="font-family:var(--sans)">點格子可以補登或取消</span></h2>
       <div class="grid100 light">${list.map(p => `<button class="${done.includes(p.name) ? 'got' : ''}" data-n="${esc(p.name)}">
@@ -829,6 +904,7 @@ async function summitCamera(file) {
 
 // ── 裝備（沿用原本裝備清單的資料：localStorage gearList）──
 const GEAR_CATS = ['服裝與保暖', '背包與收納', '安全與導航', '飲食與炊具', '睡眠', '急救', '其他'];
+const GEAR_ICONS = { '服裝與保暖': '🧥', '背包與收納': '🎒', '安全與導航': '🧭', '飲食與炊具': '🍳', '睡眠': '🛌', '急救': '🩹', '其他': '📦' };
 const DEFAULT_GEAR = [
   ['排汗衫', '服裝與保暖', 200], ['刷毛中層', '服裝與保暖', 350], ['羽絨外套', '服裝與保暖', 400], ['防水硬殼外套', '服裝與保暖', 600],
   ['防水褲', '服裝與保暖', 350], ['保暖帽', '服裝與保暖', 80], ['手套', '服裝與保暖', 120], ['登山襪 ×3', '服裝與保暖', 200],
@@ -859,8 +935,9 @@ function renderGear() {
     </div>
     <div class="gear-grid">${cats.map((c, ci) => {
       const items = list.filter(g => g.cat === c);
+      const icon = GEAR_ICONS[c] || '📦';
       return `<div class="card sec" style="--accent:${['#d4a8a8', '#a8b8d4', '#a8d4b8', '#d4cba8', '#c9b6d9', '#f0a8a8', '#a8c4d8'][ci % 7]}">
-        <div class="sec-title row">🎒 ${esc(c)}<span class="xs muted" style="margin-left:auto;font-weight:400">${items.filter(g => g.owned).length}/${items.length}</span></div>
+        <div class="sec-title row">${icon} ${esc(c)}<span class="xs muted" style="margin-left:auto;font-weight:400">${items.filter(g => g.owned).length}/${items.length}</span></div>
         <div class="gear-items">${items.map(g => `<div class="gear-item ${g.owned ? 'owned' : ''}" data-id="${g.id}">
           <span class="gear-check">${g.owned ? '✓' : ''}</span>
           <span class="grow">${esc(g.name)}${g.note ? ` <span class="xs muted">(${esc(g.note)})</span>` : ''}</span>
