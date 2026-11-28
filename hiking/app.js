@@ -29,6 +29,14 @@ Object.defineProperty(st, 'doneSmall', {
   get: () => readJson('peaksSmallDone', []),
   set: v => { try { localStorage.setItem('peaksSmallDone', JSON.stringify([...new Set(v)])); } catch {} },
 });
+Object.defineProperty(st, 'done3000', {
+  get: () => readJson('peaks3000Done', []),
+  set: v => { try { localStorage.setItem('peaks3000Done', JSON.stringify([...new Set(v)])); } catch {} },
+});
+Object.defineProperty(st, 'doneJP', {
+  get: () => readJson('peaksJPDone', []),
+  set: v => { try { localStorage.setItem('peaksJPDone', JSON.stringify([...new Set(v)])); } catch {} },
+});
 function markDone(names) {
   const done = st.done, add = [...new Set(names)].filter(n => !done.includes(n) && peakByName(n));
   if (!add.length) return add;
@@ -111,11 +119,11 @@ function showHelp() {
   modal(`<h3 style="font-family:var(--serif);margin-bottom:8px">怎麼用</h3>
   <p class="small muted" style="line-height:1.8">
   ・<b>路線</b>：挑一條百岳路線或自己建，按「加入我的行程」。<br>
-  ・<b>行程</b>：用你的上河係數、休息比例、每日掉速，自動算出每個點的抵達時間，超過天黑會變紅。<br>
+  ・<b>紀錄</b>：用你的上河係數、休息比例、每日掉速，自動算出每個點的抵達時間，超過天黑會變紅。<br>
   ・<b>上河係數</b>：實際行進時間 ÷ 上河步程。1.0 = 跟上河地圖一樣快，0.8 = 快兩成。<br>
-  ・<b>完百</b>：勾選完登的山，用照片 GPS 自動補登。<br>
+  ・<b>制霸地圖</b>：百岳、小百岳、台灣高峰、日本百名山四類清單，勾選完登的山；百岳還能用照片 GPS 自動補登。<br>
   ・<b>裝備</b>：裝備清單，點一下切換已擁有，會算總重量。<br>
-  ・<b>我的係數</b>：用過去的紀錄算出自己的係數，套用到新行程。<br><br>
+  ・<b>係數</b>：用過去的紀錄算出自己的係數，套用到新行程。<br><br>
   資料都存在這台裝置的瀏覽器裡。路線步程為示範資料，出發前請再查證。</p>`);
 }
 
@@ -180,7 +188,7 @@ function render() {
   ({
     trips: renderTrips, trip: () => renderTrip(b), routes: () => renderRoutes(b || 'big'),
     route: () => renderRoute(b), map: () => renderMap(b, c), builder: renderBuilder,
-    gear: renderGear, done: renderDone, coef: renderCoef,
+    gear: renderGear, done: () => renderDone(b), coef: renderCoef,
   }[a] || renderTrips)();
   window.scrollTo(0, 0);
 }
@@ -692,41 +700,54 @@ function renderMap(kind, focus) {
 }
 
 // ── 完百 ──
-function renderDone() {
-  const n = st.done.length;
-  view().innerHTML = `<div class="page-head"><div><div class="hicon">🏅</div><h1 class="page">我的完百計畫</h1>
-      <p>完登紀錄會同步到雲端；在這裡登頂、補登或從地圖勾選的山都會記在一起。</p></div></div>
+// ── 制霸地圖：百岳／小百岳／台灣高峰／日本百名山 四類完登清單 ──
+const toggleSet = key => n => { st[key] = st[key].includes(n) ? st[key].filter(x => x !== n) : [...st[key], n]; };
+const CONQUEST = {
+  big:    { label: '百岳',   title: '百岳',         data: () => PEAKS,      done: () => st.done,     num: p => p.rank, toggle: n => toggleDone(n), cam: true,  poster: true },
+  small:  { label: '小百岳', title: '小百岳',       data: () => SMALL_PEAKS,done: () => st.doneSmall,num: p => p.n || '', toggle: toggleSet('doneSmall'), cam: false, poster: false },
+  tw3000: { label: '高峰',   title: '台灣高峰',     data: () => TW3000,     done: () => st.done3000, num: p => p.rank, toggle: toggleSet('done3000'), cam: false, poster: false },
+  jp:     { label: '百名山', title: '日本百名山',   data: () => JP100,      done: () => st.doneJP,   num: p => p.rank, toggle: toggleSet('doneJP'), cam: false, poster: false },
+};
+function renderDone(seg) {
+  seg = CONQUEST[seg] ? seg : 'big';
+  const cfg = CONQUEST[seg], list = cfg.data(), done = cfg.done(), n = done.length;
+  view().innerHTML = `<div class="page-head"><div><div class="hicon">🗺️</div><h1 class="page">制霸地圖</h1>
+      <p>四類山頭清單，勾選你征服過的，看看離制霸還差多少。</p></div></div>
+    <div class="seg" style="grid-template-columns:repeat(4,1fr)">${Object.entries(CONQUEST).map(([k, c]) =>
+      `<a class="${seg === k ? 'on' : ''}" href="#done/${k}">${c.label}<small>${c.done().length}/${c.data().length}</small></a>`).join('')}</div>
     <div class="layout"><aside class="side"><div class="card pad">
       <div class="small muted">已完登</div>
-      <div class="big-num">${n} <small>/ 100 座</small></div>
-      <div class="bar light"><i style="width:${n}%"></i></div>
-      <canvas id="poster" style="width:100%;height:auto;border-radius:6px;border:1px solid var(--line)"></canvas>
-      <button class="btn dark block" id="poster-dl" style="margin-top:12px">⬇ 下載完百海報</button>
+      <div class="big-num">${n} <small>/ ${list.length} 座</small></div>
+      <div class="bar light"><i style="width:${list.length ? n / list.length * 100 : 0}%"></i></div>
+      ${cfg.poster ? `<canvas id="poster" style="width:100%;height:auto;border-radius:6px;border:1px solid var(--line)"></canvas>
+      <button class="btn dark block" id="poster-dl" style="margin-top:12px">⬇ 下載完百海報</button>` : ''}
     </div></aside>
     <section>
-      <div class="tools">
+      ${cfg.cam ? `<div class="tools">
         <label class="action-card dashed" style="cursor:pointer"><b>📷 登頂相機</b>
           <p>依照片或 GPS 找出最近的百岳，印上「▲ 山名・海拔・編號」戳記並記錄完登。</p>
           <input type="file" accept="image/*" capture="environment" id="cam" hidden></label>
         <label class="action-card dashed" style="cursor:pointer"><b>🖼️ 匯入以前爬過的照片</b>
           <p>選取有 GPS 的照片，找出在哪些百岳拍過，一次補上完登。</p>
           <input type="file" accept="image/jpeg" multiple id="old-photos" hidden></label>
-        <a class="action-card dashed" href="#map/big"><b>🗺️ 百岳總覽地圖</b>
-          <p>在地圖上看哪些山登過、哪些還沒，點山頭可以補登。</p></a>
-      </div>
-      <h2 class="h-serif" style="margin-top:0">🏅 完百集章 <span class="xs muted" style="font-family:var(--sans)">點格子可以補登或取消</span></h2>
-      <div class="grid100 light">${PEAKS.slice(0, 100).map(p => `<button class="${st.done.includes(p.name) ? 'got' : ''}" data-p="${esc(p.name)}">
-        <small>No.${p.rank}</small>${esc(p.name)}<small>${p.alt}m</small></button>`).join('')}</div>
+      </div>` : ''}
+      <h2 class="h-serif" style="margin-top:0">${esc(cfg.title)}集章 <span class="xs muted" style="font-family:var(--sans)">點格子可以補登或取消</span></h2>
+      <div class="grid100 light">${list.map(p => `<button class="${done.includes(p.name) ? 'got' : ''}" data-n="${esc(p.name)}">
+        <small>${cfg.num(p) ? 'No.' + cfg.num(p) : ''}</small>${esc(p.name)}<small>${p.alt}m</small></button>`).join('') || '<div class="empty">沒有資料</div>'}</div>
     </section></div>`;
-  drawPoster($('#poster'), 2);
-  $('#poster-dl').onclick = () => {
-    const cv = document.createElement('canvas'); drawPoster(cv, 5);
-    const a = document.createElement('a'); a.href = cv.toDataURL('image/png'); a.download = '完百計畫.png'; a.click();
-  };
-  const stay = fn => async (...args) => { const y = scrollY; await fn(...args); renderDone(); scrollTo(0, y); };
-  view().querySelectorAll('[data-p]').forEach(b => b.onclick = stay(() => toggleDone(b.dataset.p)));
-  $('#old-photos').onchange = stay(async e => toast(await importPhotos([...e.target.files])));
-  $('#cam').onchange = e => e.target.files[0] && summitCamera(e.target.files[0]);
+  if (cfg.poster) {
+    drawPoster($('#poster'), 2);
+    $('#poster-dl').onclick = () => {
+      const cv = document.createElement('canvas'); drawPoster(cv, 5);
+      const a = document.createElement('a'); a.href = cv.toDataURL('image/png'); a.download = '完百計畫.png'; a.click();
+    };
+  }
+  const stay = fn => async (...args) => { const y = scrollY; await fn(...args); renderDone(seg); scrollTo(0, y); };
+  view().querySelectorAll('[data-n]').forEach(b => b.onclick = stay(() => cfg.toggle(b.dataset.n)));
+  if (cfg.cam) {
+    $('#old-photos').onchange = stay(async e => toast(await importPhotos([...e.target.files])));
+    $('#cam').onchange = e => e.target.files[0] && summitCamera(e.target.files[0]);
+  }
 }
 
 function drawPoster(cv, scale = 1) {
