@@ -1,0 +1,7 @@
+.env
+.garminconnect/
+data/*.json
+data/*.csv
+.venv/
+__pycache__/
+*.pyc
