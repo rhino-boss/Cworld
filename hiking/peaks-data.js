@@ -123,8 +123,14 @@ function peakRankOf(name) {
 
 // 從所有紀錄算出已完成的百岳名稱集合
 function completedPeakSet(records) {
+  return completedSetIn(PEAKS, records);
+}
+
+// 通用版：任意山頭清單（百岳／小百岳／台灣高峰／日本百名山皆可）＋紀錄 → 已完成名稱集合
+// 制霸地圖的四個分類都用這個，單一資料來源是「紀錄」，地圖本身不再各自記錄完登狀態
+function completedSetIn(dataset, records) {
   const set = new Set();
-  PEAKS.forEach(peak => {
+  dataset.forEach(peak => {
     if (records.some(r => recordMatchesPeak(r, peak.name))) set.add(peak.name);
   });
   return set;
