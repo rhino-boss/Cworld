@@ -307,28 +307,7 @@
     .pbtn-danger { background: #ffeee8; color: var(--red); flex: 1; }
     .zoom-hint { position: absolute; bottom: 30px; left: 12px; z-index: 500; background: rgba(255,255,255,.9); border-radius: 8px; padding: 6px 12px; font-size: .75rem; color: var(--ink-2); box-shadow: 0 1px 8px rgba(0,0,0,.12); pointer-events: none; }
 
-    /* ── 手機外框（電腦瀏覽時）；放在最後確保蓋過上面的 fixed/position 設定 ── */
-    @media (min-width: 761px) {
-      body { display: flex; justify-content: center; padding: 28px 0; }
-      .app {
-        height: 844px; min-height: 0; margin: 0; overflow: hidden;
-        border: 10px solid #15140f; border-radius: 44px;
-        box-shadow: 0 0 0 1px #2a2820, 0 0 0 3px #0a0a08, 0 0 0 4px #2a2820, 0 20px 50px rgba(0,0,0,.4);
-      }
-      .app::before {
-        content: ""; position: absolute; top: 9px; left: 50%; width: 96px; height: 24px;
-        transform: translateX(-50%); border-radius: 14px; background: #15140f; z-index: 120; pointer-events: none;
-      }
-      .app::after {
-        content: ""; position: absolute; bottom: 8px; left: 50%; width: 120px; height: 5px;
-        transform: translateX(-50%); border-radius: 3px; background: #2a2820; z-index: 120; pointer-events: none;
-      }
-      main#view { height: calc(844px - 56px - var(--tabbar-h)); overflow-y: auto; }
-      .tabbar { position: absolute !important; }
-    }
-    @media (max-width: 760px) {
-      .app { box-shadow: none; }
-    }
+    /* 不管視窗多寬都用同一種版型：置中的單欄 App 畫面，沒有手機外框／瀑布邊框那一套 */
   </style>
 </head>
 <body>
